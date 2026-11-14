@@ -1,0 +1,6 @@
+/app/target
+/dist
+# built exe, logs and npm packages inside the plugin folder
+/plugin/com.deckviz.visualizer.sdPlugin/bin/
+/plugin/com.deckviz.visualizer.sdPlugin/node_modules/
+*.log

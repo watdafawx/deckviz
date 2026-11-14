@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "Name": "DeckViz",
+  "Version": "0.1.0.0",
+  "Author": "deckviz",
+  "Description": "Companion for the DeckViz audio visualizer: switches to a blank full-deck profile while the visualizer draws, and back on any key press.",
+  "UUID": "com.deckviz.visualizer",
+  "Icon": "imgs/plugin",
+  "Category": "DeckViz",
+  "CategoryIcon": "imgs/category",
+  "CodePath": "plugin.js",
+  "SDKVersion": 2,
+  "Software": { "MinimumVersion": "6.5" },
+  "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Nodejs": { "Version": "20", "Debug": "disabled" },
+  "Actions": [
+    {
+      "Name": "Visualizer Key",
+      "UUID": "com.deckviz.visualizer.blank",
+      "Icon": "imgs/action",
+      "Tooltip": "Blank key used by the DeckViz profile. Pressing it exits the visualizer.",
+      "Controllers": ["Keypad"],
+      "SupportedInMultiActions": false,
+      "States": [{ "Image": "imgs/black", "ShowTitle": false }]
+    }
+  ],
+  "Profiles": [
+    {
+      "Name": "profiles/Visualizer",
+      "DeviceType": 2,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": true,
+      "AutoInstall": true
+    }
+  ]
+}

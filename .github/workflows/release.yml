@@ -1,0 +1,62 @@
+name: Release
+
+# Push a tag like v0.2.0 (matching app/Cargo.toml and the plugin manifest) to build deckviz.exe,
+# pack the Stream Deck plugin and attach both, plus SHA256SUMS.txt, to a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check the tag matches the versions
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path app/Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match Cargo.toml version $v" }
+          $m = (Get-Content plugin/com.deckviz.visualizer.sdPlugin/manifest.json -Raw | ConvertFrom-Json).Version
+          if ($m -ne "$v.0") { throw "manifest.json Version $m should be $v.0" }
+      - name: Build
+        working-directory: app
+        run: cargo build --release
+      - name: Package
+        shell: pwsh
+        run: |
+          $plug = 'com.deckviz.visualizer.sdPlugin'
+          $stage = 'dist/stage'
+          New-Item -ItemType Directory -Force "$stage/$plug/bin" | Out-Null
+          Copy-Item -Recurse "plugin/$plug/*" "$stage/$plug" -Exclude 'bin','node_modules','*.log'
+          Copy-Item app/target/release/deckviz.exe "$stage/$plug/bin/deckviz.exe"
+          Push-Location "$stage/$plug"; npm ci --omit=dev; Pop-Location
+          $pkg = 'dist/com.deckviz.visualizer.streamDeckPlugin'
+          # tar (bsdtar) writes a standard zip with forward slashes
+          tar -a -c -f dist/plugin.zip -C $stage $plug
+          Move-Item dist/plugin.zip $pkg -Force
+          Copy-Item app/target/release/deckviz.exe dist/deckviz.exe
+          $lines = foreach ($f in 'com.deckviz.visualizer.streamDeckPlugin', 'deckviz.exe') {
+            "$((Get-FileHash "dist/$f" -Algorithm SHA256).Hash.ToLower())  $f"
+          }
+          Set-Content -Path dist/SHA256SUMS.txt -Value ($lines -join "`n") -NoNewline
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ github.ref_name }}"
+          gh release view $v 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $v --title "DeckViz $($v.TrimStart('v'))" --generate-notes
+          }
+          gh release upload $v dist/com.deckviz.visualizer.streamDeckPlugin dist/deckviz.exe dist/SHA256SUMS.txt --clobber
