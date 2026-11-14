@@ -17,7 +17,20 @@ const PROFILE = "profiles/Visualizer";
 const XL_TYPE = 2;
 const LOG = path.join(__dirname, "plugin.log");
 
+// Logs keep today and the previous day: a log last written on an earlier day (or past 5 MB)
+// becomes <name>.prev.log. deckviz.exe rotates its own log while it runs.
+function rotate(file) {
+  try {
+    const st = fs.statSync(file);
+    if (st.mtime.toDateString() !== new Date().toDateString() || st.size > 5 * 1024 * 1024)
+      fs.renameSync(file, file.replace(/\.log$/, ".prev.log"));
+  } catch {}
+}
+
+let logDay = "";
 function log(...a) {
+  const day = new Date().toDateString();
+  if (day !== logDay) { rotate(LOG); logDay = day; }
   try { fs.appendFileSync(LOG, `${new Date().toISOString()} ${a.join(" ")}\n`); } catch {}
 }
 
@@ -79,8 +92,12 @@ let child = null, stopping = false;
 function launchApp() {
   if (stopping || !fs.existsSync(EXE)) return;
   // Settings live in %APPDATA%\deckviz\settings.json and are edited from the app's tray icon.
-  const out = fs.openSync(path.join(__dirname, "deckviz.log"), "w");
+  // append, so a crash log survives the relaunch
+  const appLog = path.join(__dirname, "deckviz.log");
+  rotate(appLog);
+  const out = fs.openSync(appLog, "a");
   child = spawn(EXE, [], { stdio: ["ignore", out, out], windowsHide: true });
+  fs.closeSync(out); // the child has its own handle
   log("launched deckviz.exe pid", child.pid);
   child.on("exit", (code) => {
     log("deckviz.exe exited", code);

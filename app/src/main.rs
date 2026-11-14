@@ -27,7 +27,55 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, Predefin
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 pub fn log(msg: &str) {
+    rotate_log();
     eprintln!("[deckviz] {msg}");
+}
+
+/// Today as yyyymmdd (local time).
+fn today() -> u32 {
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    unsafe {
+        let mut st = std::mem::zeroed();
+        GetLocalTime(&mut st);
+        st.wYear as u32 * 10000 + st.wMonth as u32 * 100 + st.wDay as u32
+    }
+}
+
+/// The plugin sends our output to `<plugin>/deckviz.log`. Once a day (or past 5 MB) it moves to
+/// `deckviz.prev.log`, so at most today's and the previous day's log exist.
+fn rotate_log() {
+    use std::sync::atomic::AtomicU32;
+    static DAY: AtomicU32 = AtomicU32::new(0);
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    let day = today();
+    let new_day = DAY.swap(day, Ordering::Relaxed) != day;
+    if !new_day && CALLS.fetch_add(1, Ordering::Relaxed) % 200 != 0 {
+        return;
+    }
+    let Some(dir) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_path_buf())) else { return };
+    let path = dir.join("deckviz.log");
+    let Ok(meta) = std::fs::metadata(&path) else { return };
+    let written = meta.modified().ok().map(|t| {
+        // the file's last write, as a local yyyymmdd
+        use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+        let ns = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64 / 100 + 116_444_736_000_000_000;
+        let ft = FILETIME { dwLowDateTime: ns as u32, dwHighDateTime: (ns >> 32) as u32 };
+        unsafe {
+            let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
+            FileTimeToSystemTime(&ft, &mut utc);
+            SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local);
+            local.wYear as u32 * 10000 + local.wMonth as u32 * 100 + local.wDay as u32
+        }
+    });
+    let old_day = new_day && written.is_some_and(|w| w < day);
+    if old_day || meta.len() > 5 << 20 {
+        // the plugin holds the file open for appending (shared), so copy it out and empty it in place
+        let _ = std::fs::copy(&path, dir.join("deckviz.prev.log"));
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&path) {
+            let _ = f.set_len(0);
+        }
+    }
 }
 
 #[derive(Clone)]

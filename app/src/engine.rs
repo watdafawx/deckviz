@@ -155,6 +155,34 @@ fn build_vis(kind: Kind, id: &str, cfg: &Settings) -> Option<Vis> {
     Some(Vis::Tiles { effect, tiles, idx: vec![0; rows * cols] })
 }
 
+/// Per-stage frame timing (ms), logged while pop-ups run. Temporary, for the pop-up FPS hunt.
+#[derive(Default)]
+struct Perf {
+    n: u32,
+    render: f64,
+    render_max: f64,
+    pop: f64,
+    pop_max: f64,
+    enc: f64,
+    enc_max: f64,
+    write: f64,
+    write_max: f64,
+    sent: u32,
+    pop_frames: u32,
+}
+
+thread_local! {
+    static PERF: std::cell::RefCell<Perf> = std::cell::RefCell::new(Perf::default());
+}
+
+fn perf_add(f: impl FnOnce(&mut Perf)) {
+    PERF.with(|p| f(&mut p.borrow_mut()));
+}
+
+fn ms(t: Instant) -> f64 {
+    t.elapsed().as_secs_f64() * 1000.0
+}
+
 /// HD renderers, created on first use. GPU only when enabled; dropped (RAM freed) when turned off.
 struct Renderers {
     geo: Geo,
@@ -223,33 +251,47 @@ fn draw(deck: &StreamDeck, vis: &mut Vis, levels: &[f32], samples: &[f32], dt: f
             }
         }
         Vis::Hd { fx, fd, keys, enc } => {
+            let t = Instant::now();
             fd.update(levels, samples, dt);
             r.render(use_gpu, *fx, fd, keys);
+            let (tr, t) = (ms(t), Instant::now());
             if pop {
                 ov.apply(keys);
             }
+            let (tp, t) = (ms(t), Instant::now());
             if full {
                 enc.reset();
             }
             enc.encode(keys, r.geo.key);
+            let (te, t) = (ms(t), Instant::now());
             for (key, jpg) in &enc.out {
                 deck.write_image(*key, jpg).map_err(e)?;
             }
+            deck.flush().map_err(e)?;
+            perf_frame(tr, tp, te, ms(t), enc.out.len(), pop);
+            return Ok(());
         }
         Vis::Scene { comp, enc, .. } => {
             let c = scene::Ctx { levels, samples, dt, music: si.music, media: &si.media, h24: si.h24 };
             let key = r.geo.key;
+            let t = Instant::now();
             comp.render(&c, &mut |fx, fd, keys| r.render(use_gpu, fx, fd, keys));
+            let (tr, t) = (ms(t), Instant::now());
             if pop {
                 ov.apply(&mut comp.out);
             }
+            let (tp, t) = (ms(t), Instant::now());
             if full {
                 enc.reset();
             }
             enc.encode(&comp.out, key);
+            let (te, t) = (ms(t), Instant::now());
             for (k, jpg) in &enc.out {
                 deck.write_image(*k, jpg).map_err(e)?;
             }
+            deck.flush().map_err(e)?;
+            perf_frame(tr, tp, te, ms(t), enc.out.len(), pop);
+            return Ok(());
         }
         Vis::Canvas { saver, keys, enc } => {
             let changed = saver.render(dt, levels);
@@ -257,19 +299,55 @@ fn draw(deck: &StreamDeck, vis: &mut Vis, levels: &[f32], samples: &[f32], dt: f
                 return Ok(());
             }
             saver.canvas.slice(keys);
+            let t = Instant::now();
             if pop {
                 ov.apply(keys);
             }
+            let (tp, t) = (ms(t), Instant::now());
             if full {
                 enc.reset();
             }
             enc.encode(keys, r.geo.key);
+            let (te, t) = (ms(t), Instant::now());
             for (key, jpg) in &enc.out {
                 deck.write_image(*key, jpg).map_err(e)?;
             }
+            deck.flush().map_err(e)?;
+            perf_frame(0.0, tp, te, ms(t), enc.out.len(), pop);
+            return Ok(());
         }
     }
     deck.flush().map_err(e)
+}
+
+fn perf_frame(r: f64, p: f64, e: f64, w: f64, sent: usize, pop: bool) {
+    perf_add(|s| {
+        s.n += 1;
+        s.render += r;
+        s.render_max = s.render_max.max(r);
+        s.pop += p;
+        s.pop_max = s.pop_max.max(p);
+        s.enc += e;
+        s.enc_max = s.enc_max.max(e);
+        s.write += w;
+        s.write_max = s.write_max.max(w);
+        s.sent += sent as u32;
+        s.pop_frames += pop as u32;
+    });
+}
+
+/// Log the last second of frame timing (only while pop-ups run, or a few s after), then reset.
+fn perf_flush(show: bool) {
+    perf_add(|s| {
+        if show && s.n > 0 {
+            let n = s.n as f64;
+            log(&format!(
+                "perf: {} frames ({} pop) | render {:.1}/{:.1} | pop-up {:.1}/{:.1} | jpeg {:.1}/{:.1} | usb {:.1}/{:.1} ms avg/max | {:.1} keys/frame",
+                s.n, s.pop_frames, s.render / n, s.render_max, s.pop / n, s.pop_max, s.enc / n, s.enc_max, s.write / n, s.write_max, s.sent as f64 / n
+            ));
+        }
+        *s = Perf::default();
+    });
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -366,6 +444,7 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
     let mut fade: Option<(Instant, bool, String, bool)> = None;
     let mut next_frame = Instant::now();
     let mut last_full = Instant::now();
+    let (mut perf_at, mut pop_seen) = (Instant::now(), Instant::now() - Duration::from_secs(60));
     let mut capture: Option<Capture> = None;
     let mut analyzer: Option<Analyzer> = None;
 
@@ -687,8 +766,11 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
                 song_seq = m.song_seq;
                 song_art = false;
                 if let (true, Some(song)) = (cfg.now_playing && matches!(scene, Scene::Music | Scene::Saver), &m.song) {
+                    let t = Instant::now();
                     overlay.now_playing(&song.title, &song.artist, song.art.as_ref());
                     song_art = song.art.is_some();
+                    let size = song.art.as_ref().map_or("none".to_string(), |a| format!("{}x{}", a.width(), a.height()));
+                    log(&format!("perf: now playing built in {:.1} ms (cover {size})", ms(t)));
                 }
             } else if !song_art {
                 if let Some(art) = m.song.as_ref().and_then(|s| s.art.as_ref()) {
@@ -698,6 +780,13 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
             }
         }
         overlay.step(dt);
+        if overlay.active() {
+            pop_seen = Instant::now();
+        }
+        if perf_at.elapsed() >= Duration::from_secs(1) {
+            perf_flush(pop_seen.elapsed() < Duration::from_secs(4));
+            perf_at = Instant::now();
+        }
         let pop_ended = overlay.ended();
         if music.comp().is_some() {
             si.media = MediaView::from(&media.lock().unwrap());
