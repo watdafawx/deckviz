@@ -617,6 +617,9 @@ fn main() {
                 timer_shown = running;
                 tray.timer.set_text(timer_label(&shared.get(), running));
             }
+            if let Some(t) = update::MENU.lock().unwrap().take() {
+                tray.update_item.set_text(t);
+            }
             // update found by the checker: install it, or offer it in the menu
             if let Some(u) = update::FOUND.lock().unwrap().take() {
                 if shared.get().auto_update && !update::is_dev_build() {

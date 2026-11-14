@@ -23,6 +23,12 @@ pub struct Update {
 
 /// Latest update found by the checker, for the tray to install (or offer).
 pub static FOUND: Mutex<Option<Update>> = Mutex::new(None);
+/// New text for the tray's update item after a check or install that found nothing to do (or failed).
+pub static MENU: Mutex<Option<String>> = Mutex::new(None);
+
+fn menu(s: String) {
+    *MENU.lock().unwrap() = Some(s);
+}
 
 fn parse_ver(s: &str) -> Vec<u32> {
     s.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect()
@@ -317,8 +323,14 @@ pub fn check_now() {
             set_status(&format!("{} is available (you have v{VERSION}).", u.version));
             *FOUND.lock().unwrap() = Some(u);
         }
-        Ok(None) => set_status(&format!("Up to date (v{VERSION}).")),
-        Err(e) => set_status(&format!("Couldn't check for updates: {e}")),
+        Ok(None) => {
+            set_status(&format!("Up to date (v{VERSION})."));
+            menu(format!("Up to date (v{VERSION}), check again"));
+        }
+        Err(e) => {
+            set_status(&format!("Couldn't check for updates: {e}"));
+            menu("Couldn't check for updates, try again".into());
+        }
     }
 }
 
@@ -329,6 +341,7 @@ pub fn install(u: Update) {
         if let Err(e) = apply(&u) {
             crate::log(&format!("update failed: {e}"));
             set_status(&format!("Update to {} failed: {e}", u.version));
+            menu(format!("Update to {} failed, try again", u.version));
         }
     });
 }
