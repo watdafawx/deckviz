@@ -39,15 +39,19 @@ fn run(m: Media) {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
+    let enumerator = create_enumerator().ok();
     let mut vol: Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> = None;
+    let mut mgr: Option<windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager> = None;
     let mut last_vol: Option<(f32, bool)> = None;
     let mut tick = 0u32;
     let mut last_title = String::new();
     let mut art_retry = 0u32;
     loop {
-        // volume: re-open the default device every 3 s (it can change)
-        if tick % 30 == 0 {
-            vol = open_volume().ok();
+        // volume: reuse IMMDeviceEnumerator; refresh default endpoint on error or every 30 s
+        if vol.is_none() || tick % 300 == 0 {
+            if let Some(en) = &enumerator {
+                vol = open_volume(en).ok();
+            }
         }
         if let Some(v) = &vol {
             match unsafe { (v.GetMasterVolumeLevelScalar(), v.GetMute()) } {
@@ -65,9 +69,14 @@ fn run(m: Media) {
                 _ => vol = None,
             }
         }
-        // song: every 1.5 s; the cover can arrive a little after the title, so retry it a few times
+        // song: every 1.5 s; reuse SMTC session manager (RequestAsync leaks WinRT proxies/threads if polled)
         if tick % 15 == 0 {
-            match current_song() {
+            if mgr.is_none() {
+                mgr = windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                    .ok()
+                    .and_then(|op| op.join().ok());
+            }
+            match mgr.as_ref().and_then(current_song) {
                 Some((title, artist, thumb)) => {
                     let key = format!("{title}\u{1}{artist}");
                     if key != last_title {
@@ -95,20 +104,24 @@ fn run(m: Media) {
     }
 }
 
-fn open_volume() -> windows::core::Result<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> {
-    use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+fn create_enumerator() -> windows::core::Result<windows::Win32::Media::Audio::IMMDeviceEnumerator> {
+    use windows::Win32::Media::Audio::MMDeviceEnumerator;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+}
+
+fn open_volume(en: &windows::Win32::Media::Audio::IMMDeviceEnumerator) -> windows::core::Result<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> {
+    use windows::Win32::Media::Audio::{eConsole, eRender};
+    use windows::Win32::System::Com::CLSCTX_ALL;
     unsafe {
-        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let dev = en.GetDefaultAudioEndpoint(eRender, eConsole)?;
         dev.Activate(CLSCTX_ALL, None)
     }
 }
 
 /// (title, artist, cover) of the playing song, or None when nothing plays.
-fn current_song() -> Option<(String, String, Option<windows::Storage::Streams::IRandomAccessStreamReference>)> {
-    use windows::Media::Control::{GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status};
-    let mgr = Manager::RequestAsync().ok()?.join().ok()?;
+fn current_song(mgr: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager) -> Option<(String, String, Option<windows::Storage::Streams::IRandomAccessStreamReference>)> {
+    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status;
     let session = mgr.GetCurrentSession().ok()?;
     let playing = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? == Status::Playing;
     if !playing {
@@ -134,5 +147,12 @@ fn read_image(r: &windows::Storage::Streams::IRandomAccessStreamReference) -> Op
     reader.LoadAsync(size).ok()?.join().ok()?;
     let mut buf = vec![0u8; size as usize];
     reader.ReadBytes(&mut buf).ok()?;
-    image::load_from_memory(&buf).ok().map(|i| i.to_rgb8())
+    let img = image::load_from_memory(&buf).ok()?;
+    // Deck XL is 768x384; cap decoded cover so 3000x3000 art doesn't sit at 27 MB in RAM.
+    let img = if img.width() > 768 || img.height() > 768 {
+        img.thumbnail(768, 768)
+    } else {
+        img
+    };
+    Some(img.to_rgb8())
 }

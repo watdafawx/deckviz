@@ -204,6 +204,7 @@ pub struct Preview {
     pop_t: f32,
     pop_idle: f32,
     pop_art: Option<Arc<RgbImage>>,
+    meter_last: Instant,
 }
 
 /// Made-up cover for the Now Playing preview when nothing plays.
@@ -246,7 +247,21 @@ impl Preview {
             pop_t: 0.0,
             pop_idle: 0.0,
             pop_art: None,
+            meter_last: Instant::now(),
         }
+    }
+
+    /// Audio tab: (band levels from real sound only, sound heard, (device, format) when capturing).
+    pub fn meter(&mut self) -> (Vec<f32>, bool, Option<(String, String)>, f32) {
+        let dt = self.meter_last.elapsed().as_secs_f32().min(0.1);
+        self.meter_last = Instant::now();
+        let src = self.input.source;
+        self.input.source = 0;
+        self.input.frame(dt);
+        self.input.source = src;
+        let heard = self.input.heard;
+        let levels = if heard { self.input.levels.clone() } else { vec![0.0; self.input.levels.len()] };
+        (levels, heard, self._capture.as_ref().map(|c| (c.name.clone(), c.format.clone())), self.input.peak_db())
     }
 
     /// Audio device or sensitivity changed in the settings.

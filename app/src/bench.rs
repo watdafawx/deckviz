@@ -86,6 +86,8 @@ pub struct Input {
     start: Instant,
     /// 0 live (synthetic while silent), 1 always synthetic, 2 silence.
     pub source: u8,
+    /// The last frame had real sound (not the synthetic stand-in).
+    pub heard: bool,
 }
 
 impl Input {
@@ -103,6 +105,7 @@ impl Input {
             samples: vec![0.0; audio::FFT_SIZE],
             start: Instant::now(),
             source: 0,
+            heard: false,
         };
         (input, capture)
     }
@@ -118,7 +121,13 @@ impl Input {
             samples: vec![0.0; audio::FFT_SIZE],
             start: Instant::now(),
             source: 0,
+            heard: false,
         }
+    }
+
+    /// Loudest band of the last real frame in dB (diagnostics).
+    pub fn peak_db(&self) -> f32 {
+        self.analyzer.as_ref().map_or(-120.0, |a| a.peak_db)
     }
 
     /// Returns true when the frame used real audio.
@@ -133,6 +142,7 @@ impl Input {
             }
         }
         drop(r);
+        self.heard = real && self.target.iter().any(|&t| t >= 0.02);
         if self.source == 2 {
             self.target.iter_mut().for_each(|t| *t = 0.0);
             self.samples.iter_mut().for_each(|s| *s = 0.0);

@@ -93,6 +93,7 @@ enum Tab {
     Screensaver,
     Scenes,
     Popups,
+    Audio,
     Display,
 }
 
@@ -133,9 +134,10 @@ impl App {
             Some("display") => Tab::Display,
             Some("scenes") => Tab::Scenes,
             Some("popups") => Tab::Popups,
+            Some("audio") => Tab::Audio,
             _ => Tab::Visualizer,
         };
-        Self { s: Settings::load_file(), tab, devices: audio::output_device_names(), file_time: file_time(), last_poll: Instant::now(), notice: None, preview: None, hover: None, preview_src: 0, preset_name: String::new(), scene_ed: SceneEd::default(), pop_trigger: Some(1), pop_repeat: true, win: None, fit_screen: false, win_check: Instant::now() }
+        Self { s: Settings::load_file(), tab, devices: audio::device_names(), file_time: file_time(), last_poll: Instant::now(), notice: None, preview: None, hover: None, preview_src: 0, preset_name: String::new(), scene_ed: SceneEd::default(), pop_trigger: Some(1), pop_repeat: true, win: None, fit_screen: false, win_check: Instant::now() }
     }
 }
 
@@ -418,29 +420,103 @@ fn settings_block(ui: &mut egui::Ui, s: &mut Settings, devices: &mut Vec<String>
     if saver_tab {
         return;
     }
-    heading(ui, "Sound");
-    egui::Grid::new("sound").num_columns(2).spacing([16.0, 12.0]).show(ui, |ui| {
-        row(ui, "Sensitivity", |ui| {
-            let names = ["", "Low", "Medium-low", "Medium", "High", "Very high"];
-            let name = names[s.sensitivity.clamp(1, 5) as usize];
-            ui.add(egui::Slider::new(&mut s.sensitivity, 1..=5).show_value(false).text(name));
-        });
-        row(ui, "Audio device", |ui| {
+    let _ = devices;
+    hint(ui, "Audio device, sensitivity and a live level meter: Audio tab.");
+}
+
+const SENS_NAMES: [&str; 6] = ["", "Low", "Medium-low", "Medium", "High", "Very high"];
+
+/// Audio tab: which device to listen to, a live meter, sensitivity and silence.
+fn audio_tab(ui: &mut egui::Ui, s: &mut Settings, p: &mut Preview, devices: &mut Vec<String>) {
+    heading(ui, "Audio device");
+    egui::Grid::new("adev").num_columns(2).spacing([16.0, 12.0]).show(ui, |ui| {
+        row(ui, "Listen to", |ui| {
             ui.horizontal(|ui| {
-                let current = s.device.clone().unwrap_or_else(|| "Windows default output".into());
-                egui::ComboBox::from_id_salt("dev").width(300.0).selected_text(current).show_ui(ui, |ui| {
+                let current = match s.device.as_deref() {
+                    None => "Windows default output".to_string(),
+                    Some(d) if d.starts_with(audio::REC) => format!("{} (recording)", audio::plain(d)),
+                    Some(d) => d.to_string(),
+                };
+                egui::ComboBox::from_id_salt("dev").width(420.0).height(600.0).selected_text(current).show_ui(ui, |ui| {
                     ui.selectable_value(&mut s.device, None, "Windows default output");
-                    for d in devices.iter() {
+                    let section = |ui: &mut egui::Ui, t: &str| {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(t).size(13.5).color(TEXT_DIM));
+                    };
+                    section(ui, "Playback devices (what they play)");
+                    for d in devices.iter().filter(|d| !d.starts_with(audio::REC)) {
                         ui.selectable_value(&mut s.device, Some(d.clone()), d);
                     }
+                    section(ui, "Recording devices (captured directly)");
+                    for d in devices.iter().filter(|d| d.starts_with(audio::REC)) {
+                        ui.selectable_value(&mut s.device, Some(d.clone()), audio::plain(d));
+                    }
                 });
-                if ui.button("Refresh").clicked() {
-                    *devices = audio::output_device_names();
+                if ui.button("Refresh").on_hover_text("Look for devices again (after plugging something in)").clicked() {
+                    *devices = audio::device_names();
                 }
             });
         });
     });
-    hint(ui, "Sensitivity changes how tall bars get. The oscilloscope levels itself automatically.");
+    if s.mode == "screensaver" {
+        ui.add_space(6.0);
+        ui.label(RichText::new("Mode is \"Screensaver only\", so the deck doesn't listen at all. Change it under When to show.").size(14.5).color(Color32::from_rgb(240, 190, 90)));
+    }
+
+    // live meter, fed by real sound only
+    let (levels, heard, info, peak) = p.meter();
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        match &info {
+            Some((name, fmt)) => {
+                let (dot, txt) = if heard { (ACCENT, "Hearing sound") } else { (Color32::from_rgb(110, 110, 118), "Silent: play something to test") };
+                let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 6.0, dot);
+                ui.label(RichText::new(txt).size(15.0).strong());
+                let kind = if name.starts_with(audio::REC) { "recording" } else { "playback" };
+                ui.label(RichText::new(format!("  {}  ({kind}, {fmt})  peak {peak:.0} dB", audio::plain(name))).size(14.0).color(TEXT_DIM));
+                if s.device.as_ref().is_some_and(|d| d != name) {
+                    ui.label(RichText::new("(picked device not found, using the default)").size(14.0).color(Color32::from_rgb(240, 190, 90)));
+                }
+            }
+            None => {
+                ui.label(RichText::new("Couldn't open this device. Pick another one or press Refresh.").size(15.0).color(Color32::from_rgb(240, 110, 100)));
+            }
+        }
+    });
+    ui.add_space(6.0);
+    let w = ui.available_width().min(720.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 140.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 10.0, Color32::from_rgb(14, 14, 17));
+    let inner = rect.shrink(12.0);
+    let n = levels.len().max(1);
+    let bw = inner.width() / n as f32;
+    for (i, &l) in levels.iter().enumerate() {
+        let x = inner.left() + i as f32 * bw;
+        let bh = (l.clamp(0.0, 1.0) * inner.height()).max(2.0);
+        let t = i as f32 / n as f32;
+        let col = if heard { Color32::from_rgb((40.0 + 200.0 * t) as u8, (220.0 - 90.0 * t) as u8, (160.0 + 60.0 * t) as u8) } else { Color32::from_rgb(55, 55, 62) };
+        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x + 1.0, inner.bottom() - bh), egui::pos2(x + bw - 1.0, inner.bottom())), 1.0, col);
+    }
+    hint(ui, "Playback device: DeckViz hears what it plays. Recording device (a mic, or a mixer bus like Voicemeeter Out B1): captured directly.");
+
+    heading(ui, "Sensitivity");
+    egui::Grid::new("asens").num_columns(2).spacing([16.0, 12.0]).show(ui, |ui| {
+        row(ui, "Sensitivity", |ui| {
+            let name = SENS_NAMES[s.sensitivity.clamp(1, 5) as usize];
+            ui.add(egui::Slider::new(&mut s.sensitivity, 1..=5).show_value(false).text(name));
+        });
+    });
+    hint(ui, "Watch the meter: loud parts should reach near the top. Turn it up if the bars stay low, down if they're always maxed. The oscilloscope levels itself.");
+
+    heading(ui, "Silence");
+    egui::Grid::new("asil").num_columns(2).spacing([16.0, 12.0]).show(ui, |ui| {
+        row(ui, "Quiet means", |ui| {
+            ui.add(egui::Slider::new(&mut s.silence_secs, 2..=120).logarithmic(true).custom_formatter(|v, _| fmt_secs(v as u32)));
+        });
+    });
+    hint(ui, "How long without sound before the screensaver takes over (Auto mode).");
 }
 
 /// The list of effects to pick from. Returns the hovered one.
@@ -556,12 +632,9 @@ fn other_tab(ui: &mut egui::Ui, s: &mut Settings, tab: Tab) {
                 row(ui, "Take over after", |ui| {
                     ui.add(egui::Slider::new(&mut s.idle_secs, 10..=1800).logarithmic(true).custom_formatter(|v, _| fmt_secs(v as u32)));
                 });
-                row(ui, "Quiet means", |ui| {
-                    ui.add(egui::Slider::new(&mut s.silence_secs, 2..=120).logarithmic(true).custom_formatter(|v, _| fmt_secs(v as u32)));
-                });
             });
             hint(ui, "Take over after: time with no key presses. Elgato's own sleep starts at 5 min, so 4 min 50 s takes over just before it.");
-            hint(ui, "Quiet means: how long without sound before switching to the screensaver.");
+            hint(ui, "How long silence lasts before the screensaver: Audio tab.");
             extras(ui, s);
         }
         Tab::Display => {
@@ -626,7 +699,7 @@ impl eframe::App for App {
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                for (tab, name) in [(Tab::Visualizer, "Visualizer"), (Tab::Screensaver, "Screensaver"), (Tab::Scenes, "Scenes"), (Tab::Popups, "Pop-ups"), (Tab::General, "When to show"), (Tab::Display, "Display")] {
+                for (tab, name) in [(Tab::Visualizer, "Visualizer"), (Tab::Screensaver, "Screensaver"), (Tab::Scenes, "Scenes"), (Tab::Popups, "Pop-ups"), (Tab::Audio, "Audio"), (Tab::General, "When to show"), (Tab::Display, "Display")] {
                     let sel = self.tab == tab;
                     let t = RichText::new(name).size(17.0);
                     if ui.add(egui::Button::new(if sel { t.strong().color(Color32::WHITE) } else { t }).selected(sel).corner_radius(8)).clicked() {
@@ -651,6 +724,18 @@ impl eframe::App for App {
                 let p = self.preview.get_or_insert_with(|| Preview::new(s.device.clone(), s.range_db()));
                 p.audio(&s.device, s.range_db());
                 popups_tab(ui, s, p, &mut self.pop_trigger, &mut self.pop_repeat);
+                return;
+            }
+            if self.tab == Tab::Audio {
+                ui.ctx().request_repaint_after(Duration::from_millis(33));
+                let s = &mut self.s;
+                let p = self.preview.get_or_insert_with(|| Preview::new(s.device.clone(), s.range_db()));
+                p.audio(&s.device, s.range_db());
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    ui.set_max_width(760.0);
+                    audio_tab(ui, s, p, &mut self.devices);
+                    ui.add_space(12.0);
+                });
                 return;
             }
             if matches!(self.tab, Tab::Visualizer | Tab::Screensaver) && self.s.active_scene().is_some() {

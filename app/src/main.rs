@@ -276,8 +276,12 @@ fn fill_devices(tray: &mut Tray, current: &Option<String>) {
         }
     }
     let mut entries = vec![("Windows default output".to_string(), None, Action::Device(None))];
-    for name in audio::output_device_names() {
-        entries.push((name.clone(), Some(name.clone()), Action::Device(Some(name))));
+    for name in audio::device_names() {
+        let label = match name.strip_prefix(audio::REC) {
+            Some(n) => format!("{n} (recording)"),
+            None => name.clone(),
+        };
+        entries.push((label, Some(name.clone()), Action::Device(Some(name))));
     }
     let r = radio(&tray.device_menu, entries, current, &mut tray.actions);
     if tray.device_radio < tray.radios.len() {
@@ -541,6 +545,12 @@ fn main() {
     }
     if let Some(dir) = args.iter().position(|a| a == "--render-test").and_then(|i| args.get(i + 1)) {
         render_test(std::path::Path::new(dir));
+        return;
+    }
+    if args.iter().any(|a| a == "--list-devices") {
+        for d in audio::device_names() {
+            println!("{d}");
+        }
         return;
     }
     if args.iter().any(|a| a == "--update-check" || a == "--update-now") {
