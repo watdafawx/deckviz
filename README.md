@@ -46,6 +46,24 @@ in Settings > When to show > Updates, or run from the tray menu).
 
 The settings window previews effects and scenes with live audio, a built-in demo beat, or quiet mode.
 
+## Performance and memory
+
+Windows 11 measurements on a Ryzen 9 5900X with an RTX 3080, with no Stream Deck attached.
+CPU is the 10-second average as a percentage of total system CPU. RAM is the process working set.
+
+| State | CPU | RAM |
+| --- | ---: | ---: |
+| Settings closed, background process idle | ~0.02% | 22–27 MiB |
+| Settings open, live Visualizer preview | ~1.1% additional | 120–126 MiB additional |
+
+Settings runs in a separate process. Closing the window stops the previews and releases its memory.
+
+On a connected deck, rendering cost varies by effect and frame rate (30 FPS by default). Classic
+per-key effects are the lightest. Optional GPU rendering reduces CPU work for music visualizers
+and can add roughly 150–400 MB of memory while rendering. DeckViz releases those resources when it
+hands the keys back. Screensavers render on the CPU. Run `deckviz.exe --bench <secs>` with a
+Stream Deck XL attached to measure FPS, CPU, and memory per effect on your system.
+
 ## Effects gallery
 
 Every built-in effect rendered on the Stream Deck XL’s 8 × 4 key grid. Visualizers use the built-in
