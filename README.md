@@ -48,13 +48,13 @@ The settings window previews effects and scenes with live audio, a built-in demo
 
 ## Performance and memory
 
-Windows 11 measurements on a Ryzen 9 5900X with an RTX 3080, with no Stream Deck attached.
+DeckViz v0.1.3 measured on Windows 11 with a Ryzen 9 5900X and an RTX 3080, with no Stream Deck attached.
 CPU is the 10-second average as a percentage of total system CPU. RAM is the process working set.
 
 | State | CPU | RAM |
 | --- | ---: | ---: |
-| Settings closed, background process idle | ~0.02% | 22–27 MiB |
-| Settings open, live Visualizer preview | ~1.1% additional | 120–126 MiB additional |
+| Settings closed, background process idle | ~0.03% | 22–26 MiB |
+| Settings open, live Visualizer preview | ~1.1% additional | 120–125 MiB additional |
 
 Settings runs in a separate process. Closing the window stops the previews and releases its memory.
 
