@@ -6,12 +6,14 @@
 
 Download: [latest release](https://github.com/watdafawx/deckviz/releases/latest) (Windows 10/11, x64, Stream Deck 6.5+).
 
-An audio visualizer and screensaver for the **Stream Deck XL** (8×4 keys). When the deck sits idle it
-takes over the keys: a music visualizer while something plays, a screensaver when it's quiet. Press any
-key and your normal profile comes back.
+DeckViz turns an idle **Stream Deck XL** (8 × 4 keys) into an audio visualizer while music plays and
+a screensaver when it goes quiet. Press a regular key to return to your usual profile, or add scene
+buttons for media controls you can use while DeckViz is active.
 
-Rust, one small exe (CPU rendering by default, ~20 MB RAM; optional GPU path), run by a tiny Stream Deck
-plugin that switches to a blank profile while it draws.
+![Stream Deck XL render showing a glowing clock over Spectrum, then Aurora](docs/media/stream-deck-xl.gif)
+
+*Stream Deck XL render from DeckViz’s live preview. The same 32-key scene shows Spectrum with the
+demo beat and switches to Aurora in quiet mode while the clock stays visible.*
 
 ## Install
 
@@ -22,22 +24,53 @@ plugin that switches to a blank profile while it draws.
 Updates install themselves from GitHub releases (checked at start and every 12 hours; can be turned off
 in Settings > When to show > Updates, or run from the tray menu).
 
-## What it does
+## Features
 
-- **Visualizers**: Ripples, Spectrum, Oscilloscope (line or ring), Radial, Tunnel, Plasma, a music clock,
-  plus light "classic" per-key effects.
-- **Screensavers**: Clock (segments, LED dots, glow, analog), Matrix, Starfield, Aurora, Fireflies,
-  Game of Life, Mystify, Fire, Snow.
-- **Scenes**: stack layers on the deck, each on its own block of keys, with blend modes, opacity and
-  "show when music plays / when quiet". Layers can be any visualizer or screensaver, scrolling text with
-  `{title}` `{artist}` `{time}` tokens, album art, a volume meter, a picture or GIF, or media buttons
-  (play/pause, next, volume...) that work without leaving the visualizer.
-- **Pop-ups**: volume bar and Now Playing (album art, then the title in LED dots) over whatever runs.
-- **Key gaps**: pictures can skip the bezels between keys (all detail) or keep their true shape.
-- Focus timer, night mode (dim red clock), shuffle, presets, a Ctrl+Alt+N hotkey.
+- **Music visualizers and screensavers.** Try Spectrum, Ripples, line or ring Oscilloscope, Radial,
+  Tunnel, Plasma, an audio-reactive clock, or lightweight per-key effects. When audio goes quiet,
+  switch to a clock, Matrix, Starfield, Aurora, Fireflies, Game of Life, Mystify, Fire, or Snow.
+- **Scene editor.** Drag and resize layers on the key grid. Set blend modes, opacity, and whether a
+  layer shows during music, in quiet, or both. Combine effects with album art, images and GIFs,
+  scrolling text with track and time tokens, or volume, loudness, and bass meters.
+- **On-deck controls and pop-ups.** Add buttons for playback, volume, scene switching, or returning
+  to your profile. Preview and customize the volume and Now Playing overlays in the Pop-ups tab.
+- **Audio and timing.** Choose a Windows playback or recording device, check the live audio meter,
+  and tune sensitivity and the silence delay. Set the key inactivity timeout or use **Show on deck now**.
+- **Display and shortcuts.** Adjust brightness and frame rate, choose how images cross key gaps, or
+  enable GPU rendering for music visualizers. Save effect presets, rotate effects with shuffle or
+  **Ctrl+Alt+N**, schedule a dim red night clock, or start a focus countdown.
 
-The settings window shows live previews of everything. It only runs while it's open, so the deck
-itself stays light.
+## Settings preview
+
+![DeckViz Settings showing the Clock over bars scene and its Clock, Aurora, and Spectrum layers](docs/media/settings.gif)
+
+The settings window previews effects and scenes with live audio, a built-in demo beat, or quiet mode.
+
+## Effects gallery
+
+Every built-in effect rendered on the Stream Deck XL’s 8 × 4 key grid. Visualizers use the built-in
+demo beat and screensavers run in quiet mode.
+
+### Music visualizers
+
+| | | |
+| --- | --- | --- |
+| **Ripples**<br>![Ripples on the Stream Deck XL](docs/media/effects/music-hd-ripples.gif) | **Spectrum**<br>![Spectrum on the Stream Deck XL](docs/media/effects/music-hd-spectrum.gif) | **Oscilloscope · Line**<br>![Oscilloscope · Line on the Stream Deck XL](docs/media/effects/music-hd-scope.gif) |
+| **Oscilloscope · Ring**<br>![Oscilloscope · Ring on the Stream Deck XL](docs/media/effects/music-hd-scope-ring.gif) | **Radial**<br>![Radial on the Stream Deck XL](docs/media/effects/music-hd-radial.gif) | **Tunnel**<br>![Tunnel on the Stream Deck XL](docs/media/effects/music-hd-tunnel.gif) |
+| **Plasma**<br>![Plasma on the Stream Deck XL](docs/media/effects/music-hd-plasma.gif) | **Bars (classic)**<br>![Bars (classic) on the Stream Deck XL](docs/media/effects/music-bars.gif) | **Mirror (classic)**<br>![Mirror (classic) on the Stream Deck XL](docs/media/effects/music-mirror.gif) |
+| **Pulse (classic)**<br>![Pulse (classic) on the Stream Deck XL](docs/media/effects/music-pulse.gif) | **Clock · Segments**<br>![Clock · Segments on the Stream Deck XL](docs/media/effects/music-cv-clock.gif) | **Clock · LED dots**<br>![Clock · LED dots on the Stream Deck XL](docs/media/effects/music-cv-clock-dots.gif) |
+| **Clock · Big glow**<br>![Clock · Big glow on the Stream Deck XL](docs/media/effects/music-cv-clock-glow.gif) | **Clock · Analog**<br>![Clock · Analog on the Stream Deck XL](docs/media/effects/music-cv-clock-analog.gif) |  |
+
+### Screensavers
+
+| | | |
+| --- | --- | --- |
+| **Matrix**<br>![Matrix on the Stream Deck XL](docs/media/effects/quiet-ss-matrix.gif) | **Starfield**<br>![Starfield on the Stream Deck XL](docs/media/effects/quiet-ss-starfield.gif) | **Aurora**<br>![Aurora on the Stream Deck XL](docs/media/effects/quiet-ss-aurora.gif) |
+| **Fireflies**<br>![Fireflies on the Stream Deck XL](docs/media/effects/quiet-ss-fireflies.gif) | **Game of Life**<br>![Game of Life on the Stream Deck XL](docs/media/effects/quiet-ss-life.gif) | **Mystify**<br>![Mystify on the Stream Deck XL](docs/media/effects/quiet-ss-mystify.gif) |
+| **Fire**<br>![Fire on the Stream Deck XL](docs/media/effects/quiet-ss-fire.gif) | **Snow**<br>![Snow on the Stream Deck XL](docs/media/effects/quiet-ss-snow.gif) | **Plasma**<br>![Plasma on the Stream Deck XL](docs/media/effects/quiet-hd-plasma.gif) |
+| **Rain (classic)**<br>![Rain (classic) on the Stream Deck XL](docs/media/effects/quiet-rain.gif) | **Waves (classic)**<br>![Waves (classic) on the Stream Deck XL](docs/media/effects/quiet-waves.gif) | **Twinkle (classic)**<br>![Twinkle (classic) on the Stream Deck XL](docs/media/effects/quiet-twinkle.gif) |
+| **Clock · Segments**<br>![Clock · Segments on the Stream Deck XL](docs/media/effects/quiet-ss-clock.gif) | **Clock · LED dots**<br>![Clock · LED dots on the Stream Deck XL](docs/media/effects/quiet-ss-clock-dots.gif) | **Clock · Big glow**<br>![Clock · Big glow on the Stream Deck XL](docs/media/effects/quiet-ss-clock-glow.gif) |
+| **Clock · Analog**<br>![Clock · Analog on the Stream Deck XL](docs/media/effects/quiet-ss-clock-analog.gif) | **Off**<br>![Off on the Stream Deck XL](docs/media/effects/quiet-off.gif) |  |
 
 ## Build
 
