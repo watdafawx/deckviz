@@ -437,6 +437,10 @@ impl Composer {
         }
     }
 
+    pub fn uses_full_hd(&self) -> bool {
+        self.layers.iter().any(|l| !l.def.hidden && matches!(l.body, Body::Hd { full: true, .. }))
+    }
+
     /// Draw one frame into `out`.
     pub fn render(&mut self, c: &Ctx, full_hd: &mut FullHd) {
         self.t += c.dt;
@@ -810,4 +814,17 @@ fn icon(action: usize, u: f32, v: f32) -> f32 {
             ring.min(rbox(u, v + 0.3, 0.07, 0.3, 0.03))
         }
     }
+}
+
+#[test]
+fn clock_scene_releases_full_hd_renderer() {
+    let mut def = crate::settings::starter_scenes().remove(0);
+    let mut comp = Composer::new(&def, Geo::new(96, 4, 8), true);
+    assert!(comp.uses_full_hd());
+    def.layers[0].hidden = true;
+    comp.sync(&def, true);
+    assert!(!comp.uses_full_hd());
+    def.layers = vec![Layer::new("cv-clock", 0, 0, 8, 4)];
+    comp.sync(&def, true);
+    assert!(!comp.uses_full_hd());
 }

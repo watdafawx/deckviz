@@ -582,6 +582,12 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
                 renderers.gpu = None;
                 plugin("/hide");
             }
+            if !new.gpu || music.comp().is_some_and(|c| !c.uses_full_hd()) {
+                renderers.gpu = None;
+            }
+            if scene_switched {
+                fade = None;
+            }
             cfg = new;
             last_bright = Instant::now() - Duration::from_secs(1); // re-apply brightness promptly
             last_full = Instant::now() - Duration::from_secs(10); // repaint every key

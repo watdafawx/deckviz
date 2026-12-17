@@ -311,15 +311,52 @@ fn mtime() -> Option<SystemTime> {
 }
 
 impl Settings {
+    pub fn read_file() -> std::io::Result<Self> {
+        read_settings(&path())
+    }
+
     pub fn load_file() -> Self {
-        std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        Self::read_file().unwrap_or_else(|e| {
+            crate::log(&format!("settings read failed: {e}"));
+            fs::read(path().with_extension("json.bak")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        })
     }
-    pub fn save_file(&self) {
-        let _ = std::fs::create_dir_all(data_dir());
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path(), json);
-        }
+
+    pub fn save_file(&self, before: &Self) -> std::io::Result<()> {
+        std::fs::create_dir_all(data_dir())?;
+        save_settings(&path(), before, self)
     }
+}
+
+use std::{fs, io, path::Path};
+
+fn read_settings(file: &Path) -> io::Result<Settings> {
+    match fs::read(file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !file.with_extension("json.bak").try_exists()? => Ok(Settings::default()),
+        data => Ok(serde_json::from_slice(&data?)?),
+    }
+}
+
+fn replace(file: &Path, data: &[u8]) -> io::Result<()> {
+    use io::Write;
+    let tmp = file.with_added_extension("tmp");
+    let mut out = fs::File::create(&tmp)?;
+    out.write_all(data)?;
+    out.sync_all()?;
+    drop(out);
+    fs::rename(tmp, file)
+}
+
+fn save_settings(file: &Path, before: &Settings, after: &Settings) -> io::Result<()> {
+    let lock = fs::File::create(file.with_extension("lock"))?;
+    lock.lock()?;
+    if read_settings(file)? != *before {
+        return Err(io::Error::other("Settings changed elsewhere. Reload and retry."));
+    }
+    if file.try_exists()? && (before.scenes != after.scenes || !file.with_extension("json.bak").try_exists()?) {
+        replace(&file.with_extension("json.bak"), &fs::read(file)?)?;
+    }
+    replace(file, &serde_json::to_vec_pretty(after)?)
 }
 
 /// Settings plus a change counter (engine reacts when it moves) and one-shot commands.
@@ -342,7 +379,7 @@ impl Shared {
         Arc::new(Self {
             settings: RwLock::new(Settings::load_file()),
             version: AtomicU64::new(1),
-            file_time: Mutex::new(mtime()),
+            file_time: Mutex::new(None),
             show_now: AtomicBool::new(false),
             active: AtomicBool::new(false),
             timer: Mutex::new(None),
@@ -375,14 +412,18 @@ impl Shared {
     }
 
     pub fn update(&self, f: impl FnOnce(&mut Settings)) {
-        let snapshot = {
-            let mut s = self.settings.write().unwrap();
-            f(&mut s);
-            s.clone()
-        };
+        let mut ft = self.file_time.lock().unwrap();
+        let mut s = self.settings.write().unwrap();
+        let mut next = s.clone();
+        f(&mut next);
+        if let Err(e) = next.save_file(&s) {
+            crate::log(&format!("settings save failed: {e}"));
+            *ft = None;
+            return;
+        }
+        *s = next;
         self.version.fetch_add(1, Ordering::AcqRel);
-        snapshot.save_file();
-        *self.file_time.lock().unwrap() = mtime();
+        *ft = None; // Recheck in case another writer committed immediately after us.
     }
 
     /// Picks up edits made by the settings window. Returns true when settings changed.
@@ -392,8 +433,8 @@ impl Shared {
         if now == *ft {
             return false;
         }
+        let Ok(new) = Settings::read_file() else { return false };
         *ft = now;
-        let new = Settings::load_file();
         let mut s = self.settings.write().unwrap();
         if *s == new {
             return false;
@@ -402,4 +443,28 @@ impl Shared {
         self.version.fetch_add(1, Ordering::AcqRel);
         true
     }
+}
+
+#[test]
+fn settings_preserve_scenes_on_conflict_and_corruption() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("deckviz-test-{}-{:?}", std::process::id(), SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&dir)?;
+    let file = dir.join("settings.json");
+    let initial = Settings::default();
+    let mut custom = initial.clone();
+    custom.scenes[0].name = "Custom".into();
+    save_settings(&file, &initial, &custom)?;
+    assert!(save_settings(&file, &initial, &initial).is_err());
+    assert_eq!(read_settings(&file)?, custom);
+    save_settings(&file, &custom, &initial)?;
+    let mut tray = initial.clone();
+    tray.brightness = 12;
+    save_settings(&file, &initial, &tray)?;
+    let backup = file.with_extension("json.bak");
+    assert_eq!(read_settings(&backup)?, custom);
+    fs::write(&file, b"{")?;
+    assert!(save_settings(&file, &initial, &initial).is_err());
+    assert_eq!(fs::read(&file)?, b"{");
+    assert_eq!(read_settings(&backup)?, custom);
+    fs::remove_dir_all(dir)
 }

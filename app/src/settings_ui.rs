@@ -104,6 +104,7 @@ struct App {
     file_time: Option<SystemTime>,
     last_poll: Instant,
     notice: Option<Instant>,
+    save_error: Option<String>,
     preview: Option<Preview>,
     /// Card under the mouse last frame: the preview shows it instead of the selected effect.
     hover: Option<&'static str>,
@@ -137,7 +138,7 @@ impl App {
             Some("audio") => Tab::Audio,
             _ => Tab::Visualizer,
         };
-        Self { s: Settings::load_file(), tab, devices: audio::device_names(), file_time: file_time(), last_poll: Instant::now(), notice: None, preview: None, hover: None, preview_src: 0, preset_name: String::new(), scene_ed: SceneEd::default(), pop_trigger: Some(1), pop_repeat: true, win: None, fit_screen: false, win_check: Instant::now() }
+        Self { s: Settings::load_file(), tab, devices: audio::device_names(), file_time: None, save_error: None, last_poll: Instant::now(), notice: None, preview: None, hover: None, preview_src: 0, preset_name: String::new(), scene_ed: SceneEd::default(), pop_trigger: Some(1), pop_repeat: true, win: None, fit_screen: false, win_check: Instant::now() }
     }
 }
 
@@ -669,14 +670,19 @@ impl eframe::App for App {
             self.last_poll = Instant::now();
             let t = file_time();
             if t != self.file_time {
-                self.file_time = t;
-                self.s = Settings::load_file();
+                if let Ok(s) = Settings::read_file() {
+                    self.file_time = t;
+                    self.s = s;
+                }
             }
         }
         ui.ctx().request_repaint_after(Duration::from_secs(1));
         let before = self.s.clone();
 
         egui::Panel::top("top").frame(egui::Frame::new().fill(Color32::from_rgb(24, 25, 29)).inner_margin(Margin::symmetric(16, 12))).show(ui, |ui| {
+            if let Some(error) = &self.save_error {
+                ui.colored_label(Color32::LIGHT_RED, error);
+            }
             ui.horizontal(|ui| {
                 ui.label(RichText::new("DeckViz").size(26.0).strong().color(ACCENT));
                 ui.add_space(8.0);
@@ -814,8 +820,11 @@ impl eframe::App for App {
         });
 
         if self.s != before {
-            self.s.save_file();
-            self.file_time = file_time();
+            self.file_time = None;
+            self.save_error = self.s.save_file(&before).err().map(|e| {
+                self.s = before;
+                format!("Changes not saved: {e}")
+            });
         }
     }
 }
