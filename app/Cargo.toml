@@ -1,6 +1,6 @@
 [package]
 name = "deckviz"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 
 [dependencies]
@@ -16,7 +16,8 @@ realfft = { version = "3.5.1", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tray-icon = "0.26.1"
-wgpu = "30.0.2"
+# DirectX 12 only: the app is Windows-only, and without a usable GPU it renders on the CPU
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "dx12"] }
 windows = { version = "0.62.2", features = ["Media_Control", "Storage_Streams", "Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com"] }
 windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Time", "Win32_System_Power", "Win32_System_SystemServices", "Win32_System_RemoteDesktop"] }
 
@@ -24,4 +25,19 @@ windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging", 
 lto = true
 codegen-units = 1
 strip = true
+# a crashed thread ends the app, so the plugin relaunches it instead of leaving a tray icon with a dead deck
+panic = "abort"
+# small binary; the per-frame crates below stay optimized for speed
+opt-level = "s"
 
+[profile.release.package.deckviz]
+opt-level = 3
+
+[profile.release.package.jpeg-encoder]
+opt-level = 3
+
+[profile.release.package.realfft]
+opt-level = 3
+
+[profile.release.package.rustfft]
+opt-level = 3

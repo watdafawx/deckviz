@@ -51,6 +51,8 @@ pub type FullHd<'a> = dyn FnMut(usize, &FrameData, &mut [Vec<u8>]) + 'a;
 
 enum Body {
     Off,
+    /// A hidden layer: nothing is built (canvases, pictures) until it shows.
+    Unbuilt,
     Hd { fx: usize, fd: Box<FrameData>, cpu: Option<CpuRenderer>, full: bool },
     /// Screensaver drawn for the whole deck (`buf`), scaled into the block unless it is the whole deck.
     Saver { sv: Box<Saver>, buf: Vec<Vec<u8>>, native: bool },
@@ -102,10 +104,15 @@ impl LayerRt {
         clamp_rect(&mut def, &deck);
         let geo = Geo::new(deck.key, def.h as u32, def.w as u32);
         let opts = Opts::new(&def.kind, Some(&def.opts), h24);
+        let body = if def.hidden { Body::Unbuilt } else { Self::build(&def, &opts, geo, deck) };
+        Self { keys: key_buf(&geo), def, opts, geo, body, vis: -1.0, drawn: false }
+    }
+
+    fn build(def: &Layer, opts: &Opts, geo: Geo, deck: Geo) -> Body {
         let full = def.w as u32 == deck.cols && def.h as u32 == deck.rows;
         let id = def.kind.as_str();
-        let body = if catalog::is_canvas(id) {
-            match Saver::new(id, deck, &opts) {
+        if catalog::is_canvas(id) {
+            match Saver::new(id, deck, opts) {
                 Some(sv) => Body::Saver { sv: Box::new(sv), buf: key_buf(&deck), native: full },
                 None => Body::Off,
             }
@@ -131,8 +138,7 @@ impl LayerRt {
                     None => Body::Off,
                 },
             }
-        };
-        Self { keys: key_buf(&geo), def, opts, geo, body, vis: -1.0, drawn: false }
+        }
     }
 
     /// Same block and source: can be updated in place instead of rebuilt.
@@ -178,7 +184,7 @@ impl LayerRt {
         let g = self.geo;
         let o = &self.opts;
         match &mut self.body {
-            Body::Off => {}
+            Body::Off | Body::Unbuilt => {}
             Body::Hd { fx, fd, cpu, full } => {
                 fd.update(c.levels, c.samples, c.dt);
                 if *full {
@@ -448,7 +454,7 @@ impl Composer {
             (l.vis == 0.0 || l.vis == 1.0)
                 && (l.vis == 0.0
                     || match &l.body {
-                        Body::Off | Body::NowPlaying { .. } | Body::Meter { .. } | Body::Solid { .. } => true,
+                        Body::Off | Body::Unbuilt | Body::NowPlaying { .. } | Body::Meter { .. } | Body::Solid { .. } => true,
                         Body::Saver { sv, .. } => sv.calm(),
                         Body::Image { frames, .. } => frames.len() <= 1,
                         Body::Button { flash } => *flash == 0.0,
@@ -476,7 +482,14 @@ impl Composer {
             };
             if l.vis <= 0.0 {
                 l.drawn = false;
+                // hidden and faded out: let its buffers go
+                if l.def.hidden {
+                    l.body = Body::Unbuilt;
+                }
                 continue;
+            }
+            if matches!(l.body, Body::Unbuilt) {
+                l.body = LayerRt::build(&l.def, &l.opts, l.geo, self.geo);
             }
             l.step(c, self.t, &self.silence, full_hd);
             let a = (l.def.opacity.clamp(0.0, 1.0) * l.vis * 256.0) as u32;
@@ -830,6 +843,26 @@ fn icon(action: usize, u: f32, v: f32) -> f32 {
             let ring = ((r - 0.45).abs() - 0.07).max(if v < 0.0 && u.abs() < 0.2 { 1.0 } else { -1.0 });
             ring.min(rbox(u, v + 0.3, 0.07, 0.3, 0.03))
         }
+    }
+}
+
+#[test]
+fn hidden_layers_are_built_only_while_showing() {
+    let mut def = crate::settings::SceneDef { name: "t".into(), layers: vec![Layer::new("ss-fire", 0, 0, 8, 4)] };
+    def.layers[0].hidden = true;
+    let geo = Geo::new(96, 4, 8);
+    let mut comp = Composer::new(&def, geo, true);
+    let media = MediaView::default();
+    let (levels, samples) = (vec![0.0; hd::BANDS], vec![0.0; crate::audio::FFT_SIZE]);
+    let c = Ctx { levels: &levels, samples: &samples, dt: 0.6, music: false, media: &media, h24: true };
+    let frame = |comp: &mut Composer| comp.render(&c, &mut |_, _, _| {});
+    frame(&mut comp);
+    assert!(matches!(comp.layers[0].body, Body::Unbuilt));
+    for hidden in [false, true] {
+        def.layers[0].hidden = hidden;
+        comp.sync(&def, true);
+        frame(&mut comp);
+        assert_eq!(matches!(comp.layers[0].body, Body::Unbuilt), hidden);
     }
 }
 
