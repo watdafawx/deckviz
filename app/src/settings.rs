@@ -57,6 +57,8 @@ pub struct Settings {
     /// Seconds of silence before switching away from the music visualizer.
     pub silence_secs: u32,
     pub enabled: bool,
+    /// Blank the deck and stop drawing while the PC is locked or the display is off.
+    pub pause_away: bool,
     /// "auto" (music -> visualizer, quiet -> screensaver), "visualizer", or "screensaver".
     pub mode: String,
     /// Screensaver id, see `effects::SCREENSAVERS` ("off" = dark).
@@ -216,6 +218,7 @@ impl Default for Settings {
             fps: 30,
             silence_secs: 10,
             enabled: true,
+            pause_away: true,
             mode: "auto".into(),
             screensaver: "rain".into(),
             gpu: false,

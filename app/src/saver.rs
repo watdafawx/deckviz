@@ -328,6 +328,14 @@ impl Saver {
         }
     }
 
+    /// Only a clock with a plain background and nothing moving on it can be drawn slowly.
+    pub fn calm(&self) -> bool {
+        match &self.scene {
+            Scene::Clock { field, bg, .. } => bg.is_none() && field.trans >= 1.0 && field.drain.is_none() && self.opts.idx("seconds") != 1,
+            _ => false,
+        }
+    }
+
     /// New option values. Applied live; only a different Life grid restarts the scene.
     pub fn set_opts(&mut self, opts: &Opts) {
         if let Scene::Life { cell, .. } = &self.scene {
@@ -391,7 +399,12 @@ impl Saver {
                     *avg = *avg * 0.95 + bass * 0.05;
                     wave_x = *age * 1800.0 - 100.0;
                 }
-                if !changed && !*music && bg.is_none() && !moving && !flick_changed && orbit.is_none() && field.drain.is_none() {
+                // the music clock in silence, once the bass wave has left the deck and the frame showing that
+                // is drawn: only a shifting color still moves it
+                let silent = !*music || (levels.iter().all(|&l| l == 0.0) && field.wave.0 > 1.0 && crate::catalog::color(o.idx("color")).is_some());
+                let was_silent = std::mem::replace(&mut field.silent, silent && !force);
+                let still = !*music || (silent && was_silent);
+                if !changed && still && bg.is_none() && !moving && !flick_changed && orbit.is_none() && field.drain.is_none() {
                     return false;
                 }
                 if let Some(b) = bg.as_mut() {
@@ -1024,6 +1037,11 @@ pub struct ClockField {
     timer: Option<(u16, u16)>,
     /// Focus timer: share of the deck edge still lit (0..1).
     drain: Option<f32>,
+    /// The last frame was drawn with no audio and a fixed color.
+    silent: bool,
+    /// Pixels that differ between colon on and off, holding the state not shown: (index, lit, core).
+    /// Swapped on each blink, so the field is only rebuilt when something else changes.
+    blink: Option<Vec<(u32, f32, f32)>>,
 }
 
 impl ClockField {
@@ -1045,6 +1063,8 @@ impl ClockField {
             wave: (9.0, 0.0),
             timer: None,
             drain: None,
+            silent: false,
+            blink: None,
         }
     }
 
@@ -1053,10 +1073,15 @@ impl ClockField {
     /// `date`: 0 off, 1 day.month, 2 month.day (shown 3 s every 30 s). `roll`: animate digit changes.
     #[allow(clippy::too_many_arguments)]
     fn update(&mut self, geo: Geo, style: usize, h24: bool, font: usize, thick: f32, date: usize, roll: bool) -> bool {
-        let (hh, mm, ss) = match self.timer {
+        let time = match self.timer {
             Some((m, s)) => (m, s, 0), // focus timer: mm:ss, colon always on
             None => local_time(),
         };
+        self.update_at(time, geo, style, h24, font, thick, date, roll)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_at(&mut self, (hh, mm, ss): (u16, u16, u16), geo: Geo, style: usize, h24: bool, font: usize, thick: f32, date: usize, roll: bool) -> bool {
         let h24 = h24 || self.timer.is_some();
         let h = if h24 { hh } else { (hh + 11) % 12 + 1 };
         let show_date = date > 0 && style != 3 && ss % 30 >= 27;
@@ -1079,7 +1104,23 @@ impl ClockField {
         if self.last == Some(key) {
             return false;
         }
+        // only the colon blinked (the analog dial has none)
+        let blinked = style != 3 && self.last.is_some_and(|mut l| {
+            l[2] = key[2];
+            l == key
+        });
         self.last = Some(key);
+        if !blinked {
+            self.blink = None;
+        } else if let Some(px) = &mut self.blink {
+            for (i, lit, core) in px {
+                std::mem::swap(&mut self.lit[*i as usize], lit);
+                std::mem::swap(&mut self.core[*i as usize], core);
+            }
+            return true;
+        }
+        // first blink since a rebuild: keep the old field to find which pixels the colon owns
+        let other = blinked.then(|| (self.lit.clone(), self.core.clone()));
         let (day, month) = local_date();
         let (da, db) = if date == 2 { (month, day) } else { (day, month) };
         let digits = if show_date { [da / 10, da % 10, db / 10, db % 10] } else { [h / 10, h % 10, mm / 10, mm % 10] };
@@ -1219,6 +1260,9 @@ impl ClockField {
                 }
             }
         }
+        self.blink = other.map(|(lit, core)| {
+            (0..lit.len()).filter(|&i| lit[i] != self.lit[i] || core[i] != self.core[i]).map(|i| (i as u32, lit[i], core[i])).collect()
+        });
         true
     }
 
@@ -1373,6 +1417,36 @@ fn local_time() -> (u16, u16, u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colon_blink_matches_a_full_rebuild() {
+        let geo = Geo::new(96, 4, 8);
+        for style in 0..3 {
+            let at = |f: &mut ClockField, ss| assert!(f.update_at((10, 8, ss), geo, style, true, 4, 1.0, 0, true));
+            let mut blinking = ClockField::new(geo);
+            // seconds 0..=3 stay within one LED seconds-bar step
+            for ss in 0..4 {
+                at(&mut blinking, ss);
+                let mut fresh = ClockField::new(geo);
+                at(&mut fresh, ss);
+                assert!(blinking.lit == fresh.lit && blinking.core == fresh.core && blinking.ghost == fresh.ghost, "style {style} second {ss}");
+            }
+            assert!(blinking.blink.as_ref().is_some_and(|b| !b.is_empty()));
+        }
+    }
+
+    #[test]
+    fn silent_fixed_color_clock_stops_redrawing() {
+        let geo = Geo::new(96, 4, 8);
+        let opts: std::collections::BTreeMap<String, f32> = [("color".to_string(), 2.0)].into_iter().collect();
+        let mut s = Saver::new("cv-clock", geo, &Opts::new("cv-clock", Some(&opts), true)).unwrap();
+        assert!(s.calm());
+        let quiet = [0.0; 64];
+        let drawn = (0..100).filter(|_| s.render(0.05, &quiet)).count();
+        // the first second while the wave runs off, plus at most a clock change
+        assert!(drawn < 30, "{drawn}");
+        assert!(s.render(0.05, &[0.5; 64]));
+    }
     #[test]
     fn timing() {
         let geo = Geo::new(96, 4, 8);

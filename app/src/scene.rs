@@ -441,6 +441,23 @@ impl Composer {
         self.layers.iter().any(|l| !l.def.hidden && matches!(l.body, Body::Hd { full: true, .. }))
     }
 
+    /// Nothing showing is fading or needs smooth motion (asked only while no music plays).
+    pub fn calm(&self) -> bool {
+        self.layers.iter().all(|l| {
+            // `vis` settles on 0 or 1; anything between is a fade
+            (l.vis == 0.0 || l.vis == 1.0)
+                && (l.vis == 0.0
+                    || match &l.body {
+                        Body::Off | Body::NowPlaying { .. } | Body::Meter { .. } | Body::Solid { .. } => true,
+                        Body::Saver { sv, .. } => sv.calm(),
+                        Body::Image { frames, .. } => frames.len() <= 1,
+                        Body::Button { flash } => *flash == 0.0,
+                        Body::Text { .. } => l.opts.idx("motion") == 1,
+                        Body::Hd { .. } | Body::Tiles { .. } => false,
+                    })
+        })
+    }
+
     /// Draw one frame into `out`.
     pub fn render(&mut self, c: &Ctx, full_hd: &mut FullHd) {
         self.t += c.dt;

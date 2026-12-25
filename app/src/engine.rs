@@ -10,6 +10,7 @@ use elgato_streamdeck::info::Kind;
 use elgato_streamdeck::{list_devices, new_hidapi, StreamDeck, StreamDeckInput};
 use image::DynamicImage;
 
+use crate::away;
 use crate::audio::{self, Analyzer, Capture, Ring, FFT_SIZE};
 use crate::catalog::{self, Opts};
 use crate::effects::{self, Effect};
@@ -23,6 +24,9 @@ use crate::scene::{self, Composer, MediaView};
 use crate::settings::{Settings, Shared};
 
 const PLUGIN_ADDR: &str = "127.0.0.1:39517";
+
+/// Frame rate while quiet and nothing on the deck needs smooth motion.
+const CALM_FPS: u32 = 5;
 
 /// Fire-and-forget GET to the companion plugin.
 pub fn plugin(path: &str) {
@@ -75,6 +79,14 @@ impl Vis {
         match self {
             Vis::Scene { comp, .. } => Some(comp),
             _ => None,
+        }
+    }
+    /// Looks the same at `CALM_FPS` in silence.
+    fn calm(&self) -> bool {
+        match self {
+            Vis::Canvas { saver, .. } => saver.calm(),
+            Vis::Scene { comp, .. } => comp.calm(),
+            Vis::Tiles { .. } | Vis::Hd { .. } => false,
         }
     }
     fn is_tiles(&self) -> bool {
@@ -445,6 +457,9 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
     let mut next_frame = Instant::now();
     let mut last_full = Instant::now();
     let (mut perf_at, mut pop_seen) = (Instant::now(), Instant::now() - Duration::from_secs(60));
+    // drawing at CALM_FPS
+    let mut calm = false;
+    let (mut is_away, mut away_at) = (false, Instant::now() - Duration::from_secs(1));
     let mut capture: Option<Capture> = None;
     let mut analyzer: Option<Analyzer> = None;
 
@@ -466,7 +481,8 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
     };
 
     loop {
-        let frame = Duration::from_secs_f32(1.0 / cfg.fps.clamp(1, 60) as f32);
+        let fps = cfg.fps.clamp(1, 60);
+        let frame = Duration::from_secs_f32(1.0 / if calm { fps.min(CALM_FPS) } else { fps } as f32);
         let drawing = active && scene != Scene::Dark;
         let timeout = if drawing { next_frame.saturating_duration_since(Instant::now()) } else { Duration::from_millis(200) };
         match deck.read_input(Some(timeout.max(Duration::from_millis(1)))) {
@@ -475,6 +491,9 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
                 prev_keys = keys.clone();
                 if keys.iter().any(|&k| k) {
                     last_press = Instant::now();
+                    // answer a press (button flash) without waiting for a slow frame
+                    calm = false;
+                    next_frame = last_press;
                     // scene buttons work without handing the deck back
                     if active && scene == Scene::Music && !hide_pending {
                         if let Some(comp) = music.comp() {
@@ -529,6 +548,7 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
         if v != cfg_version {
             let new = shared.get();
             cfg_version = v;
+            calm = false;
             let (scene_new, scene_old) = (new.active_scene().cloned(), cfg.active_scene().cloned());
             let scene_switched = scene_new.as_ref().map(|s| &s.name) != scene_old.as_ref().map(|s| &s.name);
             if !scene_switched && scene_new.is_some() {
@@ -587,6 +607,9 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
             }
             if scene_switched {
                 fade = None;
+            }
+            if new.pause_away != cfg.pause_away {
+                away_at = Instant::now() - Duration::from_secs(1);
             }
             cfg = new;
             last_bright = Instant::now() - Duration::from_secs(1); // re-apply brightness promptly
@@ -649,7 +672,7 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
             next_frame = now + frame; // fell far behind: don't burst
         }
 
-        let dt = last_frame.elapsed().as_secs_f32().min(0.2);
+        let dt = last_frame.elapsed().as_secs_f32().min(0.25);
         last_frame = now;
         {
             let r = ring.lock().unwrap();
@@ -685,6 +708,12 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
         si.music = music_on;
         let want = if cfg.is_night(now_minutes()) { Scene::Night } else { want };
         let want = if timer_state.is_some() { Scene::Timer } else { want };
+        // nobody is looking: blank the deck (a finished focus timer still flashes)
+        if away_at.elapsed() >= Duration::from_secs(1) {
+            away_at = Instant::now();
+            is_away = cfg.pause_away && away::away();
+        }
+        let want = if is_away && !timer_due { Scene::Dark } else { want };
         if want != scene {
             log(&format!("scene {scene:?} -> {want:?}"));
             scene = want;
@@ -705,6 +734,7 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
         }
         shared.on_saver.store(scene == Scene::Saver, Ordering::Release);
         if scene == Scene::Dark {
+            calm = false;
             continue;
         }
         let bright = if scene == Scene::Night { cfg.brightness.min(15) } else { cfg.brightness };
@@ -839,6 +869,19 @@ fn session(deck: &StreamDeck, shared: &Shared, ring: &Arc<Mutex<Ring>>, media: &
                 let lv: &[f32] = if vis.is_tiles() { &levels } else { &silence };
                 draw(deck, vis, lv, &silence, dt, full, &mut renderers, cfg.gpu, &mut overlay, &si)?;
             }
+        }
+        let was_calm = calm;
+        calm = !music_on
+            && !overlay.active()
+            && fade.is_none()
+            && match scene {
+                Scene::Music => music.calm(),
+                Scene::Saver => saver.as_ref().is_some_and(Vis::calm),
+                Scene::Night => night.as_ref().is_some_and(Vis::calm),
+                Scene::Timer | Scene::Dark => false,
+            };
+        if was_calm && !calm {
+            next_frame = Instant::now();
         }
     }
 }

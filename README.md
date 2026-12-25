@@ -40,6 +40,10 @@ in Settings > When to show > Updates, or run from the tray menu).
   enable GPU rendering for music visualizers. Save effect presets, rotate effects with shuffle or
   **Ctrl+Alt+N**, schedule a dim red night clock, or start a focus countdown.
 
+When the PC is locked or the display is off, DeckViz blanks the deck and stops drawing (turn that off
+in Settings > When to show, or in the tray menu). In silence, a
+clock with a plain background is drawn at 5 FPS.
+
 ## Settings preview
 
 ![DeckViz Settings showing the Clock over bars scene and its Clock, Aurora, and Spectrum layers](docs/media/settings.gif)

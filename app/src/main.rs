@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod away;
 mod bench;
 mod catalog;
 mod effects;
@@ -93,6 +94,7 @@ enum Action {
     Screensaver(String),
     Quiet(u32),
     Gpu,
+    PauseAway,
     NextEffect,
     Scene(String),
     Timer,
@@ -158,6 +160,7 @@ impl Tray {
         self.enabled.set_checked(s.enabled);
         self.gpu.set_checked(s.gpu);
         self.night.set_checked(s.night);
+        self.pause_away.set_checked(s.pause_away);
         self.timer.set_text(timer_label(s, false));
         if s.recent != self.recent_ids || s.effect != self.recent_current {
             self.rebuild_recent(s);
@@ -239,6 +242,7 @@ struct Tray {
     enabled: CheckMenuItem,
     gpu: CheckMenuItem,
     night: CheckMenuItem,
+    pause_away: CheckMenuItem,
     timer: MenuItem,
     /// "Check for updates" / "Install update vX" (when auto-update is off).
     update_item: MenuItem,
@@ -324,6 +328,8 @@ fn build_menu(s: &Settings) -> (Menu, Tray) {
     actions.insert(open.id().clone(), Action::OpenSettings);
     let enabled = CheckMenuItem::new("Visualizer enabled", true, s.enabled, None);
     actions.insert(enabled.id().clone(), Action::Enabled);
+    let pause_away = CheckMenuItem::new("Blank when locked or display off", true, s.pause_away, None);
+    actions.insert(pause_away.id().clone(), Action::PauseAway);
     let show = MenuItem::new("Show visualizer now", true, None);
     actions.insert(show.id().clone(), Action::ShowNow);
     let next = MenuItem::new(if s.hotkey { "Next effect\tCtrl+Alt+N" } else { "Next effect" }, true, None);
@@ -341,6 +347,7 @@ fn build_menu(s: &Settings) -> (Menu, Tray) {
         &PredefinedMenuItem::separator(),
         &open,
         &enabled,
+        &pause_away,
         &show,
         &PredefinedMenuItem::separator(),
     ])
@@ -429,6 +436,7 @@ fn build_menu(s: &Settings) -> (Menu, Tray) {
         enabled,
         gpu,
         night,
+        pause_away,
         timer,
         update_item,
         pending: None,
@@ -717,6 +725,10 @@ fn handle(id: &MenuId, tray: &mut Tray, shared: &Arc<Shared>) {
         Action::Night => {
             let on = tray.night.is_checked();
             shared.update(|s| s.night = on);
+        }
+        Action::PauseAway => {
+            let on = tray.pause_away.is_checked();
+            shared.update(|s| s.pause_away = on);
         }
         Action::Sensitivity(v) => shared.update(|s| s.sensitivity = v),
         Action::Idle(v) => shared.update(|s| s.idle_secs = v),

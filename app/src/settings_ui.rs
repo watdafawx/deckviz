@@ -636,6 +636,9 @@ fn other_tab(ui: &mut egui::Ui, s: &mut Settings, tab: Tab) {
             });
             hint(ui, "Take over after: time with no key presses. Elgato's own sleep starts at 5 min, so 4 min 50 s takes over just before it.");
             hint(ui, "How long silence lasts before the screensaver: Audio tab.");
+            heading(ui, "When you're away");
+            ui.checkbox(&mut s.pause_away, "Blank the deck when the PC is locked or the display is off");
+            hint(ui, "Saves CPU. Untick to keep it running. A finished focus timer flashes either way.");
             extras(ui, s);
         }
         Tab::Display => {
